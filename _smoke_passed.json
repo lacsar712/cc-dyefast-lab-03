@@ -1,0 +1,12 @@
+{
+  "label": "dyefast-03",
+  "port": 13402,
+  "login_url": "http://127.0.0.1:13402/login",
+  "http_status": 200,
+  "checks": [
+    "含登录相关文案",
+    "含密码表单线索"
+  ],
+  "passed": true,
+  "checked_at": "2026-12-03T02:27:52+08:00"
+}
