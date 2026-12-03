@@ -114,6 +114,9 @@ CREATE TABLE IF NOT EXISTS audit_trail (
     actor TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+-- 同一坯布批在正式皂洗集合中至多一条测次：两台皂洗机并发开测不得双落。
+-- 跨进程无内存锁可共享，由此唯一约束兜底；进程内并发由 cloth_svc.lot_lock 互斥。
+CREATE UNIQUE INDEX IF NOT EXISTS ux_wash_fast_lot_once ON wash_fast(lot_no);
 """
 
 BUSINESS_TABLES = (
@@ -124,11 +127,17 @@ BUSINESS_TABLES = (
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+_ENSURED_PATHS: set[Path] = set()
+
+
 def ensure_db() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if DB_PATH in _ENSURED_PATHS and DB_PATH.exists():
+        return
     with sqlite3.connect(DB_PATH) as conn:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+    _ENSURED_PATHS.add(DB_PATH)
 
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:

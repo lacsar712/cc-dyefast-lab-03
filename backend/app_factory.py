@@ -79,7 +79,7 @@ def _user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
     if not u:
         _json(resp, {"detail": "未登录"}, 401)
         resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_401, description="未登录")
+        raise falcon.HTTPStatus(falcon.HTTP_401)
     return u
 
 
@@ -88,7 +88,7 @@ def _write_user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
     if not can_write(u.get("role", "")):
         _json(resp, {"detail": "观察员只读"}, 403)
         resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_403, description="观察员只读")
+        raise falcon.HTTPStatus(falcon.HTTP_403)
     return u
 
 
@@ -192,6 +192,14 @@ class ReportResource:
         _json(resp, dye_gate.dye_report(lot_no))
 
 
+class WashGateResource:
+    """轧染落布灯（只读）：皂洗席开测前核对，轧染中不出可测绿。"""
+
+    def on_get(self, req: falcon.Request, resp: falcon.Response, lot_no: str) -> None:
+        _user(req, resp)
+        _json(resp, pad_svc.wash_ready_light(lot_no))
+
+
 class CrudResource:
     def __init__(self, svc: Any, name: str) -> None:
         self.svc = svc
@@ -249,6 +257,7 @@ def create_app() -> falcon.App:
     app.add_route("/api/dye/self", SelfResource())
     app.add_route("/api/dye/triage", TriageResource())
     app.add_route("/api/dye/report/{lot_no}", ReportResource())
+    app.add_route("/api/pads/wash-gate/{lot_no}", WashGateResource())
     app.add_route("/api/policy", PolicyResource())
     app.add_route("/api/health", HealthResource())
     for name, svc in RESOURCES.items():

@@ -2,9 +2,27 @@
 """色牢度染厂台 · 皂洗牢度（纺织印染主链，非冷链/坞检/矿样同骨）。"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from db import audit, connect, now_iso
+from services import cloth_svc, dye_gate
+
+
+def open_gate_for_lot(lot_no: str) -> dict[str, Any]:
+    """皂洗开测闸口（唯一读口径，不另起旁路账册）。
+
+    轧染未落布（待开/轧染中/无开车）一律拒开；已落布才放行。
+    拒因可直接停在皂洗详情条/开测列表，文案点明轧染与皂洗。
+    """
+    gate = dye_gate.pad_gate_for_fastness(lot_no)
+    if gate.get("ok"):
+        return {"lot_no": lot_no, "ok": True, "reason": ""}
+    return {
+        "lot_no": lot_no,
+        "ok": False,
+        "reason": f"皂洗开测被拒：{gate.get('reason') or '轧染未落布'}",
+    }
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -34,6 +52,11 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
         raise ValueError("status不能为空")
     data["grade"] = float(data["grade"])
 
+    # 闸口先行：轧染中（含待开/无开车）禁止皂洗开测，拒回不写正式集合。
+    gate = open_gate_for_lot(str(data["lot_no"]))
+    if not gate["ok"]:
+        raise ValueError(gate["reason"])
+
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     if 'actor' in ['test_no', 'lot_no', 'grade', 'status', 'note', 'actor', 'created_at', 'updated_at']:
@@ -41,13 +64,21 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     cols = ['test_no', 'lot_no', 'grade', 'status', 'note', 'actor', 'created_at', 'updated_at']
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
-    with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO wash_fast (" + ", ".join(cols) + ") VALUES (" + ph + ")",
-            values,
-        )
-        conn.commit()
-        item_id = int(cur.lastrowid)
+    # 同坯布批锁内完成写入：两台皂洗机并发开测只成一条；
+    # 跨进程再由 wash_fast(lot_no) 唯一索引兜底，锁内不改动轧染落布态。
+    with cloth_svc.lot_lock(str(data["lot_no"])):
+        with connect() as conn:
+            try:
+                cur = conn.execute(
+                    "INSERT INTO wash_fast (" + ", ".join(cols) + ") VALUES (" + ph + ")",
+                    values,
+                )
+                conn.commit()
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(
+                    f"皂洗开测被拒：坯布批 {data['lot_no']} 已存在皂洗测次，同批不得双落"
+                ) from exc
+            item_id = int(cur.lastrowid)
     audit("wash_fast", item_id, "create", "皂洗牢度写入", actor)
     item = get_item(item_id)
     if not item:

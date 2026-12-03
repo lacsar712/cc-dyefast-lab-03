@@ -86,6 +86,18 @@ window.DF = {
     }).join("")}</tr>`).join("");
     host.innerHTML = `<table class="data"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
   },
+  /* 皂洗可测灯：只认真正的可测绿（tone=ok），轧染中一律 warn/bad，杜绝假绿。 */
+  renderReadyLights(hostId, lights) {
+    const host = document.getElementById(hostId);
+    if (!host || !lights?.length) return;
+    host.innerHTML = "<table class='data'><thead><tr><th>坯布批号</th><th>轧染态</th><th>皂洗可测灯</th><th>拒因</th></tr></thead><tbody>" +
+      lights.map((x) => {
+        const cls = x.tone === "ok" ? "st-ok" : (x.tone === "bad" ? "st-bad" : "st-warn");
+        const lamp = x.ok ? "可测绿" : "禁测";
+        return `<tr><td>${this.esc(x.lot_no)}</td><td>${this.esc(x.pad_status ?? "缺失")}</td>` +
+          `<td><span class="${cls}">${lamp}</span></td><td>${this.esc(x.reason || "—")}</td></tr>`;
+      }).join("") + "</tbody></table>";
+  },
   statusTone(st) {
     return this.STATUS_CLASS[st] || "";
   },
@@ -120,6 +132,7 @@ window.DF = {
           const box = document.getElementById("summary-box");
           if (box) box.textContent = JSON.stringify({ summary: data.summary, page: data.page }, null, 2);
           await this.loadTriageHint("triage-hint");
+          if (cfg.afterRefresh) await cfg.afterRefresh(data);
         } catch (ex) { this.flash(String(ex.message || ex), true); }
       };
       document.getElementById("btn-refresh")?.addEventListener("click", refresh);
@@ -139,6 +152,11 @@ window.DF = {
         const body = {};
         for (const [k, v] of fd.entries()) body[k] = (cfg.formMap && cfg.formMap[k]) ? cfg.formMap[k](v) : v;
         try {
+          // 可选提交前闸口（皂洗席用）：本地先拦，后端写口仍为最终裁决
+          if (cfg.preSubmit) {
+            const stop = await cfg.preSubmit(body);
+            if (stop) return;
+          }
           await this.api("POST", cfg.apiBase, body);
           this.flash("写入成功", false);
           e.target.reset();

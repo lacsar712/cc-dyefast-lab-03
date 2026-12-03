@@ -2,9 +2,26 @@
 """色牢度染厂台 · 坯布入厂（纺织印染主链，非冷链/坞检/矿样同骨）。"""
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from db import audit, connect, now_iso
+
+# 坯布批锁台账：同一 lot_no 一把可重入锁，供下游工序（皂洗开测等）按批互斥。
+# 只做进程内并发互斥；跨进程兜底由正式集合上的同批唯一约束负责，不另开旁路账册。
+_LOT_LOCKS: dict[str, threading.RLock] = {}
+_LOT_LOCKS_GUARD = threading.Lock()
+
+
+def lot_lock(lot_no: str) -> threading.RLock:
+    """取指定坯布批的可重入锁；同批同锁、异批互不阻塞。"""
+    key = str(lot_no)
+    with _LOT_LOCKS_GUARD:
+        lock = _LOT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _LOT_LOCKS[key] = lock
+        return lock
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:

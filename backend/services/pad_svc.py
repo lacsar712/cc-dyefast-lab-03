@@ -95,13 +95,43 @@ def summarize() -> dict[str, Any]:
     return {"title": "轧染开车", "total": len(rows), "by_status": by}
 
 
+def wash_ready_light(lot_no: str) -> dict[str, Any]:
+    """皂洗可测灯：仅当该批轧染已落布才出可测绿（tone=ok）。
+
+    落布详情以 pad_run 最新记录为准；轧染中/待开/无开车一律非绿，
+    灯口径与 dye_gate.pad_gate_for_fastness 同源，不另起一套判断。
+    """
+    with connect() as conn:
+        pad = conn.execute(
+            "SELECT * FROM pad_run WHERE lot_no=? ORDER BY id DESC LIMIT 1",
+            (lot_no,),
+        ).fetchone()
+    if not pad:
+        return {"lot_no": lot_no, "ok": False, "tone": "bad",
+                "pad_status": None, "reason": "尚无轧染开车，皂洗不可测"}
+    pad_status = str(pad["status"])
+    if pad_status == "已落布":
+        return {"lot_no": lot_no, "ok": True, "tone": "ok",
+                "pad_status": pad_status, "reason": "", "run_no": pad["run_no"]}
+    if pad_status == "轧染中":
+        reason = "轧染仍在开车中，禁止皂洗开测"
+    elif pad_status == "待开":
+        reason = "轧染尚未开车，皂洗不可测"
+    else:
+        reason = f"轧染状态异常：{pad_status}"
+    return {"lot_no": lot_no, "ok": False, "tone": "warn",
+            "pad_status": pad_status, "reason": reason, "run_no": pad["run_no"]}
+
+
 def page_bundle() -> dict[str, Any]:
+    lights = [wash_ready_light(str(r["lot_no"])) for r in list_items(500)]
     return {
         "service": "pad_svc.py",
         "title": "轧染开车",
         "table": "pad_run",
         "summary": summarize(),
-        "note": "轧染开车写口只服务本工序；下游可读须走 dye_gate 联读。",
+        "wash_ready_lights": lights,
+        "note": "轧染开车写口只服务本工序；下游可读须走 dye_gate 联读。皂洗可测灯仅已落布为绿。",
     }
 
 
